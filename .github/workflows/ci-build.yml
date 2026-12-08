@@ -16,14 +16,13 @@
 name: Build project
 
 on:
-  push:
-    branches: [ "4.2"]
-
-  schedule:
-    - cron: '30 1 * * 1'  # At 01:30 on Monday, every Monday.
-
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
+    inputs:
+      test-filter:
+        description: 'Comma or space separated surefire test selector; empty runs the full suite'
+        required: false
+        default: ''
 
 env:
   MAVEN_OPTS: -Xmx6g -Dhttp.keepAlive=false -Dmaven.wagon.http.pool=false -Dmaven.wagon.http.retryhandler.count=5 -Dmaven.wagon.httpconnectionManager.ttlSeconds=240
@@ -40,15 +39,37 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-22.04
+    timeout-minutes: 50
     strategy:
+      fail-fast: false
       matrix:
+        # The full `run build` reactor (62 modules) exceeds the fork's 50-minute run
+        # budget on one runner, so its modules are split across three shards. Each
+        # shard installs its dependencies with -DskipTests, then builds and tests
+        # its own modules; every module's tests run in exactly one shard.
+        # Shards 1-2 use the flags of upstream's build-boringssl-static-jdk8-tests
+        # service (ci-pr.yml leg linux-x86_64-java11-boringssl-jdk8-tests): compile
+        # with JDK 11, run the tests on JDK 8 against BoringSSL. Shard 3 holds
+        # testsuite-jpms, which needs a Java 9+ test JVM, so it keeps the `build` flags.
         include:
-          - setup: linux-x86_64-java11
+          - setup: linux-x86_64-java11-boringssl-jdk8-tests
             docker-compose-build: "-f docker/docker-compose.yaml -f docker/docker-compose.centos-7.111.yaml build"
-            docker-compose-run: "-f docker/docker-compose.yaml -f docker/docker-compose.centos-7.111.yaml run build"
+            docker-compose-service: build
+            mvn-cmd: "./mvnw -B -ntp clean install -DskipTests -pl jfr-stub,varhandle-stub,dev-tools,common,testsuite-common,buffer,resolver,transport,codec-base,codec-compression,codec-protobuf,codec-marshalling,codec,codec-dns,codec-haproxy,transport-native-unix-common,pkitesting,handler,codec-http,codec-http2,transport-classes-epoll,codec-classes-quic,transport-sctp,transport-udt,codec-memcache,codec-mqtt,codec-redis,codec-smtp,codec-socks,codec-stomp,codec-xml -am -Pboringssl,jdk8-tests -Dio.netty.testsuite.badHost=netty.io -Dxml.skip=true -Drevapi.skip=true -Dcheckstyle.skip=true -Dforbiddenapis.skip=true -DtestJavaHome=/usr/lib/jvm/java-1.8.0-openjdk && ./mvnw -B -ntp install -pl jfr-stub,varhandle-stub,dev-tools,common,testsuite-common,buffer,resolver,transport,codec-base,codec-compression,codec-protobuf,codec-marshalling,codec,codec-dns,codec-haproxy,transport-native-unix-common,pkitesting,handler,codec-http,codec-http2,transport-classes-epoll,codec-classes-quic,transport-sctp,transport-udt,codec-memcache,codec-mqtt,codec-redis,codec-smtp,codec-socks,codec-stomp,codec-xml -Pboringssl,jdk8-tests -Dio.netty.testsuite.badHost=netty.io -Dxml.skip=true -Drevapi.skip=true -Dcheckstyle.skip=true -Dforbiddenapis.skip=true -DtestJavaHome=/usr/lib/jvm/java-1.8.0-openjdk $TEST_ARGS"
+          - setup: linux-x86_64-java11-boringssl-jdk8-tests-shard2
+            docker-compose-build: "-f docker/docker-compose.yaml -f docker/docker-compose.centos-7.111.yaml build"
+            docker-compose-service: build
+            mvn-cmd: "./mvnw -B -ntp clean install -DskipTests -pl testsuite,transport-native-unix-common-tests,transport-native-epoll,codec-native-quic,codec-http3,handler-proxy,resolver-dns,handler-ssl-ocsp,transport-rxtx -am -Pboringssl,jdk8-tests -Dio.netty.testsuite.badHost=netty.io -Dxml.skip=true -Drevapi.skip=true -Dcheckstyle.skip=true -Dforbiddenapis.skip=true -DtestJavaHome=/usr/lib/jvm/java-1.8.0-openjdk && ./mvnw -B -ntp install -pl testsuite,transport-native-unix-common-tests,transport-native-epoll,codec-native-quic,codec-http3,handler-proxy,resolver-dns,handler-ssl-ocsp,transport-rxtx -Pboringssl,jdk8-tests -Dio.netty.testsuite.badHost=netty.io -Dxml.skip=true -Drevapi.skip=true -Dcheckstyle.skip=true -Dforbiddenapis.skip=true -DtestJavaHome=/usr/lib/jvm/java-1.8.0-openjdk $TEST_ARGS"
+          - setup: linux-x86_64-java11-shard3
+            docker-compose-build: "-f docker/docker-compose.yaml -f docker/docker-compose.centos-7.111.yaml build"
+            docker-compose-service: build
+            mvn-cmd: "./mvnw -B -ntp clean install -DskipTests -pl transport-classes-kqueue,resolver-dns-classes-macos,transport-classes-io_uring,all,resolver-dns-native-macos,transport-native-io_uring,transport-native-kqueue,example,testsuite-autobahn,testsuite-http2,testsuite-jpms,testsuite-karaf,testsuite-osgi,testsuite-shading,testsuite-native,testsuite-native-image,testsuite-native-image-client,testsuite-native-image-client-runtime-init,transport-blockhound-tests,microbench,bom -am -Dio.netty.testsuite.badHost=netty.io -Dtcnative.classifier=linux-x86_64-fedora -Drevapi.skip=true -Dcheckstyle.skip=true -Dforbiddenapis.skip=true -Dxml.skip=true && ./mvnw -B -ntp install -pl transport-classes-kqueue,resolver-dns-classes-macos,transport-classes-io_uring,all,resolver-dns-native-macos,transport-native-io_uring,transport-native-kqueue,example,testsuite-autobahn,testsuite-http2,testsuite-jpms,testsuite-karaf,testsuite-osgi,testsuite-shading,testsuite-native,testsuite-native-image,testsuite-native-image-client,testsuite-native-image-client-runtime-init,transport-blockhound-tests,microbench,bom -Dio.netty.testsuite.badHost=netty.io -Dtcnative.classifier=linux-x86_64-fedora -Drevapi.skip=true -Dcheckstyle.skip=true -Dforbiddenapis.skip=true -Dxml.skip=true $TEST_ARGS && cd testsuite-shading && ../mvnw -B -ntp integration-test failsafe:verify -Dtcnative.classifier=linux-x86_64-fedora -Drevapi.skip=true -Dcheckstyle.skip=true -Dforbiddenapis.skip=true -Dxml.skip=true"
+          # 2.0.78.Final-SNAPSHOT (the profile's tcnative.version) is no longer
+          # published to the snapshot repository; run against its release.
           - setup: linux-x86_64-java11-boringssl-snapshot
             docker-compose-build: "-f docker/docker-compose.yaml -f docker/docker-compose.centos-7.111.yaml build"
-            docker-compose-run: "-f docker/docker-compose.yaml -f docker/docker-compose.centos-7.111.yaml run build-boringssl-snapshot"
+            docker-compose-service: build-boringssl-snapshot
+            mvn-cmd: "./mvnw -B -ntp -pl handler -Pboringssl-snapshot clean package -Dxml.skip=true -Dtcnative.classifier=linux-x86_64 -Dtcnative.version=2.0.78.Final $TEST_ARGS"
 
     name: ${{ matrix.setup }}
     steps:
@@ -57,7 +78,6 @@ jobs:
       # Cache .m2/repository
       - name: Cache local Maven repository
         uses: actions/cache@v4
-        continue-on-error: true
         with:
           path: ~/.m2/repository
           key: cache-maven-${{ hashFiles('**/pom.xml') }}
@@ -69,10 +89,31 @@ jobs:
         run: docker compose ${{ matrix.docker-compose-build }}
 
       - name: Build project without leak detection
-        run: docker compose ${{ matrix.docker-compose-run }} | tee build.output
+        env:
+          TEST_FILTER: ${{ inputs.test-filter }}
+        run: |
+          TEST_ARGS=""
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            TEST_ARGS="-Dtest=$(echo "$TEST_FILTER" | tr ' ' ',') -Dsurefire.failIfNoSpecifiedTests=false"
+          fi
+          docker compose -f docker/docker-compose.yaml -f docker/docker-compose.centos-7.111.yaml run -e CI -e TEST_ARGS="$TEST_ARGS" ${{ matrix.docker-compose-service }} /bin/bash -cl '${{ matrix.mvn-cmd }}' | tee build.output
 
       - name: Checking for test failures
         run: ./.github/scripts/check_build_result.sh build.output
+
+      - name: Upload netty-handler jars
+        if: ${{ matrix.setup == 'linux-x86_64-java11-boringssl-jdk8-tests' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: netty-handler-jars
+          if-no-files-found: error
+          path: |
+            handler/target/netty-handler-*.jar
+            !handler/target/netty-handler-*-sources.jar
+
+      - name: Test results summary and skipped tests
+        if: ${{ always() }}
+        run: python3 ./.github/scripts/seal_test_summary.py
 
       - name: print JVM thread dumps when cancelled
         uses: ./.github/actions/thread-dump-jvms

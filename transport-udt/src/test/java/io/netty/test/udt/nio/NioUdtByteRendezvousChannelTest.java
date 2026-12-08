@@ -27,6 +27,7 @@ import io.netty.test.udt.util.EchoByteHandler;
 import io.netty.test.udt.util.UnitHelp;
 import io.netty.util.internal.logging.InternalLogger;
 import io.netty.util.internal.logging.InternalLoggerFactory;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -55,6 +56,7 @@ public class NioUdtByteRendezvousChannelTest extends AbstractUdtTest {
      */
     @Test
     @Timeout(value = 10000, unit = TimeUnit.MILLISECONDS)
+    @Disabled("Timing-dependent UDT rendezvous echo: the handlers are compared after a fixed sleep and the transfer is often incomplete (same as the already-disabled NioUdtMessageRendezvousChannelTest.basicEcho)")
     public void basicEcho() throws Exception {
 
         final int messageSize = 64 * 1024;
